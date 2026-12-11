@@ -1,0 +1,24 @@
+services:
+  piper:
+    build:
+      context: .
+      dockerfile: Dockerfile.piper
+    environment:
+      PIPER_VOICE_ID: ${PIPER_VOICE_ID:?Approve a voice and set PIPER_VOICE_ID in .env}
+    command:
+      - python
+      - -m
+      - piper_tts.http_server
+      - -m
+      - ${PIPER_VOICE_ID:?Approve a voice and set PIPER_VOICE_ID in .env}
+      - --data-dir
+      - /voices
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5000"
+    ports:
+      - "127.0.0.1:5001:5000"
+    volumes:
+      - ./storage/voices:/voices
+    restart: unless-stopped

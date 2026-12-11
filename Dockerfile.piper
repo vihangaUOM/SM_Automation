@@ -1,0 +1,5 @@
+FROM python:3.12-slim
+
+RUN python -m pip install --no-cache-dir "piper-tts[http]==1.9.0"
+
+EXPOSE 5000

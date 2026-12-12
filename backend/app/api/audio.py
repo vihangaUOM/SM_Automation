@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -116,7 +117,7 @@ def get_script_audio_metadata(
     script_id: UUID,
     db: Session = Depends(get_db),
 ) -> GeneratedAudioRead:
-    audio = _latest_audio(script_id, db)
+    audio = latest_audio(script_id, db)
     return _audio_response(audio)
 
 
@@ -125,7 +126,15 @@ def download_script_audio(
     script_id: UUID,
     db: Session = Depends(get_db),
 ) -> FileResponse:
-    audio = _latest_audio(script_id, db)
+    audio = latest_audio(script_id, db)
+    return FileResponse(
+        path=stored_audio_path(audio),
+        media_type="audio/wav",
+        filename=f"script-{script_id}-narration.wav",
+    )
+
+
+def stored_audio_path(audio: GeneratedAudio) -> Path:
     storage_root = settings.storage_path.resolve()
     audio_path = (storage_root / audio.file_path).resolve()
     if not audio_path.is_relative_to(storage_root):
@@ -138,14 +147,10 @@ def download_script_audio(
             status_code=status.HTTP_410_GONE,
             detail="Generated audio file is no longer available.",
         )
-    return FileResponse(
-        path=audio_path,
-        media_type="audio/wav",
-        filename=f"script-{script_id}-narration.wav",
-    )
+    return audio_path
 
 
-def _latest_audio(script_id: UUID, db: Session) -> GeneratedAudio:
+def latest_audio(script_id: UUID, db: Session) -> GeneratedAudio:
     if db.get(GeneratedScript, script_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

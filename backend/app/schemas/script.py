@@ -118,3 +118,20 @@ class GeneratedScriptRead(BaseModel):
     created_at: datetime
     hook_claims: list[ScriptFactClaimRead]
     scenes: list[GeneratedScriptSceneRead]
+
+
+class VisualPlanScene(BaseModel):
+    scene_order: int
+    visual_prompt: str
+    narration: str
+    estimated_start_seconds: int
+    estimated_end_seconds: int
+    image_url: str | None = None
+
+
+class VisualPlanRead(BaseModel):
+    script_id: UUID
+    title: str
+    aspect_ratio: str = "9:16"
+    estimated_duration_seconds: int
+    scenes: list[VisualPlanScene]

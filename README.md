@@ -122,3 +122,350 @@ The downloader saves the `.onnx` and `.onnx.json` files. Also download and keep 
 - `GET /api/scripts/{script_id}/audio/metadata` returns the latest audio metadata.
 
 Generated files are stored under the ignored `storage/audio` directory. The API validates the WAV encoding, measures its duration and sample rate, and records the model checksum and voice ID for reproducibility.
+
+## Visual production planning
+
+`GET /api/scripts/{script_id}/visual-plan` returns a 9:16 storyboard from a
+saved script. Each scene includes its visual prompt, narration, and estimated
+start and end times in seconds. Use the scene order to prepare matching visual
+assets. The timings come from the script estimates and should be aligned to
+the actual narration before rendering. This endpoint uses the saved script
+and requires no Gemini or Piper call.
+
+Attach a still PNG or JPEG to a scene by sending the image bytes directly to
+`PUT /api/scripts/{script_id}/scenes/{scene_order}/image`. The upload limit is
+10 MiB and 8 megapixels. A successful upload returns `204` and replaces the
+scene's previous image. Images are stored as PNG under
+`storage/scene-images`. The storyboard includes an `image_url` for each scene
+with an image. Use that URL to retrieve the PNG.
+
+```powershell
+curl.exe --fail --request PUT --header "Content-Type: image/png" --data-binary "@scene-1.png" "http://127.0.0.1:8000/api/scripts/<script-id>/scenes/1/image"
+```
+
+## Vertical video rendering
+
+After uploading an image for each scene and generating narration for the same
+script, call `POST /api/scripts/{script_id}/video` to render a 1080 × 1920,
+30 fps MP4 with H.264 video and AAC audio. Scene lengths are proportional to
+the storyboard estimates and scaled to the narration duration. Images are
+fit inside the frame with black padding as needed.
+
+`GET /api/scripts/{script_id}/video` downloads the last successful render.
+Render again after changing an image or regenerating narration. The generated
+file is stored under `storage/video`. Rendering uses FFmpeg locally, using
+the executable on PATH when available or the executable provided by
+`imageio-ffmpeg`. Platforms without a bundled executable need FFmpeg on PATH.
+
+## Upload a private Short to YouTube
+
+Enable YouTube Data API v3 in your Google Cloud project and save a Desktop
+OAuth client JSON at `credentials/youtube-client.json`. If the OAuth app is
+in Testing, add the account that manages your channel as a test user.
+Install the project requirements, render your script, then run from the
+repository root:
+
+```powershell
+.\venv\Scripts\python.exe -m backend.upload_youtube <script-id> --title "Short title" --description "Short description" --tag "topic keyword" --made-for-kids no
+```
+
+Set the audience option for the actual video. Repeat `--tag` for multiple
+keyword tags. If omitted, the uploader uses a short description based on
+the title and default history tags. The uploader uses the Education category
+and sets visibility to Private.
+
+Sign in with the account for the intended channel on the first run.
+Authorization is saved in the OS credential store, which is Windows
+Credential Manager on Windows. Future runs reuse it. An External OAuth app
+in Testing has refresh tokens that expire after seven days. If you need
+to switch channels, use `--reauthorize`.
+
+The browser callback directs you back to PowerShell. The terminal reports
+whether Google authorization succeeds and when the upload starts. If sign-in
+fails before the upload starts, retry using the new browser tab opened by the
+command. Share only the terminal error line for troubleshooting.
+
+On success, the command prints the video URL and saves a receipt under
+`storage/youtube`. It checks the processing status through the YouTube API
+and prints the saved visibility, description, and tags. After YouTube
+finishes processing, it sets a custom thumbnail from the first frame.
+Use `--thumbnail` to provide your own PNG or JPEG. The channel must be
+eligible to set custom thumbnails.
+
+If processing takes longer than the initial wait, run the command with
+the same ID and `--finish`. That opens the recorded video and completes the
+thumbnail step without uploading another copy. To edit an existing video's
+description or tags, pass those options with `--finish`. Google requests
+video-edit permission the first time you use it.
+
+```powershell
+.\venv\Scripts\python.exe -m backend.upload_youtube <script-id> --finish --description "Updated description" --tag "topic keyword"
+```
+
+If the receipt is pending and has no video ID, check YouTube Studio before
+retrying. If you confirm the video was never uploaded, move the pending
+record aside and run the command again.
+
+## Schedule one public Short per day
+
+Use the continuous EC2 worker below to create and upload a new episode
+every day. This calendar is available for a fixed set of finished videos.
+
+The publishing calendar takes a batch of finished videos and sends it to
+YouTube in one session. YouTube makes each video public on its scheduled
+day. The first date is the local publication date. The calendar uses
+`DAILY_RUN_TIME` and `DAILY_TIMEZONE`, which default to 09:00 in Sri Lanka.
+
+Review the rendered MP4s and their title, description, tags and audience.
+Save the list in publication order in `storage/youtube-calendar.json`.
+Use the channel ID from the channel's advanced YouTube account settings.
+
+```json
+{
+  "channel_id": "UC0000000000000000000000",
+  "first_date": "2027-01-01",
+  "episodes": [
+    {
+      "script_id": "00000000-0000-0000-0000-000000000000",
+      "title": "An example title",
+      "description": "The reviewed description, sources and visual credits.",
+      "tags": ["ancient history", "archaeology"],
+      "made_for_kids": false
+    }
+  ]
+}
+```
+
+The command reads each file from `storage/video/<script-id>.mp4`.
+For videos rendered on EC2, download the MP4s from the dashboard into
+that directory. Preview the calendar, then submit the approved batch.
+
+```powershell
+.\venv\Scripts\python.exe -m backend.publish_youtube storage/youtube-calendar.json
+.\venv\Scripts\python.exe -m backend.publish_youtube storage/youtube-calendar.json --upload-and-schedule
+```
+
+The first submission requests YouTube edit permission if needed and verifies
+the signed-in channel. The uploader sends each video as private, sets its
+thumbnail, and records its confirmed public release time under `storage/youtube`.
+If processing is still pending, run the same submission again. It resumes a
+recorded upload using its video ID. Check YouTube Studio if a receipt has no
+video ID. You can review and change confirmed times in YouTube Studio after
+the batch is submitted.
+
+The calendar schedules finished videos. The EC2 production queue tracks
+the earlier stages of preparing each episode and rendering it for review.
+
+## Run continuous daily production on EC2
+
+The worker uses the daily time and timezone to select a fresh object from
+The Metropolitan Museum of Art's Open Access collection. It builds a script
+from the museum's catalog, creates scene cards from its public-domain
+photograph, generates narration with Piper, and renders a Short. It continues
+one episode at a time until paused. Existing queued topics take priority.
+[The Met's Open Access image policy](https://www.metmuseum.org/policies/image-resources)
+
+### Enable automatic production
+
+Set `DAILY_CREATE_TOPICS=true` in the private `.env.ec2` file.
+This mode uses the museum's public catalog and local rendering.
+The default schedule is 09:00 in Sri Lanka.
+
+```dotenv
+DAILY_CREATE_TOPICS=true
+```
+
+With automatic YouTube uploads paused, the worker renders and saves a
+Short for review.
+
+### Enable automatic YouTube uploads
+
+For a single channel you own, create a Personal mode project in Google Auth
+Platform using the Google account that manages the channel. Select **Desktop
+app**, download the OAuth client JSON to `credentials/youtube-personal-client.json`,
+and enable YouTube Data API v3 in the new project. Personal mode skips app branding
+verification and the seven-day Testing token expiration.
+[Google Personal mode setup](https://support.google.com/cloud/answer/15544987?hl=en)
+
+Authorize the channel once on your PC.
+
+```powershell
+.\venv\Scripts\python.exe -m backend.auto_upload_youtube credentials/youtube.json --client-file credentials/youtube-personal-client.json
+```
+
+If using an existing External client, set its publishing status to **In
+production** before issuing the EC2 credential. The command defaults to
+`credentials/youtube-client.json` when `--client-file` is omitted.
+
+Transfer this file privately over SSH and install it as
+`~/sm-automation/credentials/youtube.json` on EC2. Give container user
+`10001` read access and restrict access to the file. The worker mounts
+`credentials` read-only.
+
+Set `DAILY_YOUTUBE_CHANNEL_ID` to the channel ID. Set
+`DAILY_YOUTUBE_MADE_FOR_KIDS` according to the intended channel audience.
+Set `DAILY_YOUTUBE_PUBLIC=true` to authorize the worker to upload and
+schedule one Short per daily run on that channel. This applies to both
+automatically created episodes and topics added to the daily queue. The
+worker adds a description with source links, tags and a thumbnail, and
+confirms the channel before uploading. For a custom description or visual
+credits, save the text in `storage/upload-descriptions/<script-id>.txt`
+on the shared media volume.
+
+The worker uploads each finished Short as private and schedules it to go
+public one hour after YouTube accepts the upload. If processing takes
+longer than an hour, it goes public when the worker completes processing
+and thumbnail setup. You can edit it in YouTube Studio while it is private.
+Pause new uploads by setting `DAILY_YOUTUBE_PUBLIC=false`. Manage videos
+already scheduled through YouTube Studio.
+
+Apply the settings from the EC2 project directory.
+
+```bash
+sudo docker compose --env-file .env.ec2 -f compose.ec2.yml up -d --no-build
+sudo docker compose --env-file .env.ec2 -f compose.ec2.yml exec daily python -m backend.daily_workflow status
+```
+
+## Phase 9 · Run a production workflow
+
+Start the current backend with `uvicorn backend.app.main:app` and make sure
+PostgreSQL and Piper are available. Run the following from the project root
+with the ID of a saved topic:
+
+```powershell
+.\venv\Scripts\python.exe -m backend.run_workflow <topic-id>
+```
+
+The job reuses saved research, a saved script, and narration when available.
+When a stage needs new research or a script, it calls the configured Gemini
+service. Each run records its current stage, failure details, and output IDs
+under `storage/workflows`. Run the same command to continue after resolving
+an error.
+
+If the job needs visuals, it prints the missing scene prompts. Prepare one
+image per missing scene, named `scene-1.png`, `scene-2.jpg`, and so on,
+then run the job with the image folder:
+
+```powershell
+.\venv\Scripts\python.exe -m backend.run_workflow <topic-id> --images-dir ".\my-scene-images"
+```
+
+When the job reaches `ready_for_review`, check the MP4 it prints. If you
+approve it, use that script ID with the private YouTube upload command.
+Later runs reuse the render while the narration, scene images, and MP4
+match the saved run record.
+
+## Phase 10 · Daily workflow on AWS EC2
+
+The daily worker runs at most one queued topic per calendar day in the
+configured timezone. The default is 09:00 Asia/Colombo. It uses the same
+workflow as Phase 9 and saves queue status and run history on the host.
+Queued topics upload automatically when public publishing is enabled.
+With publishing paused, the daily workflow saves the render for review.
+
+### Set up the EC2 host
+
+1. Launch an on-demand Linux EC2 instance with EBS storage and outbound
+   internet access. The Compose setup runs on a single x86-64 Linux host,
+   such as Amazon Linux 2023 or Ubuntu. Check instance, EBS, and network costs in your selected
+   region. Allow SSH from your IP in the instance security group.
+   The API is reached through an SSH tunnel.
+   [EC2 launch guide](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/EC2_GetStarted.html)
+2. Install Docker Engine with the Compose plugin and enable the Docker
+   service at boot. Transfer this version of the project source to the
+   instance. [Amazon Linux Docker setup](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-docker.html)
+   · [Docker Engine setup for Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
+   · [Compose plugin setup](https://docs.docker.com/compose/install/linux/)
+3. In the project folder on EC2, create a private deployment environment
+   file. Use two distinct values from `openssl rand -hex 32` for the
+   PostgreSQL passwords. Set the Gemini key and enable search grounding
+   if this deployment will generate research automatically.
+
+   ```bash
+   if [ ! -e .env.ec2 ]; then install -m 600 .env.ec2.example .env.ec2; fi
+   mkdir -p storage/voices
+   ```
+
+   Copy the approved voice's `.onnx`, `.onnx.json`, and `.MODEL_CARD` files
+   into `storage/voices` on the instance. Set `DAILY_RUN_TIME` in the environment
+   file to the desired local time.
+4. Start the stack and inspect the worker log.
+
+   ```bash
+   sudo docker compose --env-file .env.ec2 -f compose.ec2.yml up -d --build
+   sudo docker compose --env-file .env.ec2 -f compose.ec2.yml ps
+   sudo docker compose --env-file .env.ec2 -f compose.ec2.yml logs --tail 30 daily
+   ```
+
+   If Compose reports that it needs a newer Buildx version, build the images
+   directly with Docker. These commands use `sm-automation` as the Compose
+   project name.
+
+   ```bash
+   sudo docker build -t history-shorts-backend:ec2 .
+   sudo docker build -t sm-automation-piper -f Dockerfile.piper .
+   sudo docker compose -p sm-automation --env-file .env.ec2 -f compose.ec2.yml up -d --no-build --wait
+   ```
+
+The EC2 stack uses its own PostgreSQL and media volumes. A fresh deployment
+starts with an empty topic list. Both volumes persist across container updates.
+Back up PostgreSQL and the media volume before replacing the instance.
+[EBS volume lifetime](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/preserving-volumes-on-termination.html)
+
+### Add topics and review runs
+
+From your PC, open an SSH tunnel to the instance:
+
+```powershell
+ssh -L 8001:127.0.0.1:8000 ec2-user@EC2_HOST
+```
+
+Amazon Linux uses `ec2-user`. Use `ubuntu` for an Ubuntu instance.
+
+Open <http://127.0.0.1:8001/docs> and save a topic using `POST /api/topics/`.
+Use its ID in the queue command on EC2:
+
+```bash
+topic_id="PASTE_THE_HOSTED_TOPIC_ID"
+sudo docker compose --env-file .env.ec2 -f compose.ec2.yml exec daily python -m backend.daily_workflow enqueue "$topic_id"
+sudo docker compose --env-file .env.ec2 -f compose.ec2.yml exec daily python -m backend.daily_workflow status
+```
+
+At or after the scheduled time, the worker takes the oldest queued topic.
+If the queue is empty, a topic added later that day can take the day's slot.
+If a run needs images, attach them using the visual endpoints in Swagger
+and enqueue the same topic again. Use `GET /api/scripts/topics/{topic_id}`
+to find its script ID. The worker can also read
+`/app/storage/incoming/<topic-id>/scene-1.png` and corresponding files from
+the shared media volume. A failed run can be queued again after its error
+is resolved. The worker prints the script ID when the MP4 is ready for
+review. Download it from `GET /api/scripts/{script_id}/video` through
+the tunnel. To use the existing uploader on your PC, save that MP4 as
+`storage/video/<script-id>.mp4` in your local project. Use the same script
+ID with the local private upload command.
+
+### Production dashboard
+
+Open <http://127.0.0.1:8001/dashboard> through the EC2 SSH tunnel, or
+<http://127.0.0.1:8000/dashboard> when running FastAPI locally. Select a
+saved topic to see its progress from research through YouTube upload.
+The dashboard refreshes automatically and counts down to the next
+production slot in the scheduler's timezone. FastAPI serves the dashboard
+and its assets.
+
+With local PostgreSQL running, start the development dashboard from the
+project folder in PowerShell.
+
+```powershell
+.\venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+The **Failure handling** panel shows failed topics, missing scene images,
+automatic topic-selection errors, and a daily worker that has stopped
+sending heartbeats. It shows the last recorded failure detail. After
+resolving the cause for an existing job, click **Queue retry** to return
+it to the queue for the next available daily slot.
+
+The YouTube stage reads receipts in the deployment's `storage/youtube`
+directory. When uploading from your PC, copy the receipt for that script
+ID to the same directory on the EC2 media volume to update its status.

@@ -1,10 +1,14 @@
 import logging
+from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from backend.app.config import settings
 from backend.app.database.session import get_db
 from backend.app.models import (
     GeneratedScript,
@@ -20,9 +24,12 @@ from backend.app.schemas.script import (
     ScriptFactClaimRead,
     ScriptResearchClaim,
     ScriptResearchSource,
+    VisualPlanRead,
+    VisualPlanScene,
 )
 from backend.app.services.gemini import GeminiClient, GeminiError
 from backend.app.services.gemini_dependencies import get_gemini_client
+from backend.app.services.scene_images import MAX_IMAGE_BYTES, save_scene_image, scene_image_path
 from backend.app.services.script_validation import (
     ScriptValidationError,
     validate_script_sources,
@@ -154,6 +161,117 @@ def get_topic_script(
             detail="Script not found",
         )
     return _script_response(script)
+
+
+@router.get("/{script_id}/visual-plan", response_model=VisualPlanRead)
+def get_visual_plan(
+    script_id: UUID,
+    db: Session = Depends(get_db),
+) -> VisualPlanRead:
+    statement = (
+        select(GeneratedScript)
+        .where(GeneratedScript.id == script_id)
+        .options(selectinload(GeneratedScript.scenes))
+    )
+    script = db.scalars(statement).first()
+    if script is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Script not found",
+        )
+
+    scenes = []
+    start = 0
+    for scene in script.scenes:
+        end = start + scene.estimated_duration_seconds
+        image_path = _scene_image_path(scene.id)
+        scenes.append(
+            VisualPlanScene(
+                scene_order=scene.scene_order,
+                visual_prompt=scene.visual_prompt,
+                narration=scene.narration,
+                estimated_start_seconds=start,
+                estimated_end_seconds=end,
+                image_url=(
+                    f"/api/scripts/{script.id}/scenes/{scene.scene_order}/image"
+                    if image_path.is_file()
+                    else None
+                ),
+            )
+        )
+        start = end
+
+    return VisualPlanRead(
+        script_id=script.id,
+        title=script.title,
+        estimated_duration_seconds=start,
+        scenes=scenes,
+    )
+
+
+def _scene_image_path(scene_id: UUID) -> Path:
+    return scene_image_path(settings.storage_path.resolve(), scene_id)
+
+
+def _get_scene_image_id(
+    script_id: UUID,
+    scene_order: int,
+    db: Session = Depends(get_db),
+) -> UUID:
+    scene_id = db.scalar(
+        select(GeneratedScriptScene.id).where(
+            GeneratedScriptScene.script_id == script_id,
+            GeneratedScriptScene.scene_order == scene_order,
+        )
+    )
+    if scene_id is None:
+        raise HTTPException(status_code=404, detail="Script scene not found.")
+    return scene_id
+
+
+@router.put(
+    "/{script_id}/scenes/{scene_order}/image",
+    status_code=status.HTTP_204_NO_CONTENT,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "image/png": {"schema": {"type": "string", "format": "binary"}},
+                "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+            },
+        },
+    },
+)
+async def upload_scene_image(
+    request: Request,
+    scene_id: UUID = Depends(_get_scene_image_id),
+) -> Response:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
+    formats = {"image/png": "PNG", "image/jpeg": "JPEG"}
+    if content_type not in formats:
+        raise HTTPException(status_code=415, detail="Upload a PNG or JPEG image.")
+
+    content = bytearray()
+    async for chunk in request.stream():
+        if len(content) + len(chunk) > MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Image exceeds 10 MiB.")
+        content.extend(chunk)
+
+    try:
+        await run_in_threadpool(
+            save_scene_image, content, formats[content_type], _scene_image_path(scene_id)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{script_id}/scenes/{scene_order}/image", response_class=FileResponse)
+def get_scene_image(scene_id: UUID = Depends(_get_scene_image_id)) -> FileResponse:
+    image_path = _scene_image_path(scene_id)
+    if not image_path.is_file():
+        raise HTTPException(status_code=404, detail="Scene image not found.")
+    return FileResponse(image_path, media_type="image/png")
 
 
 def _claim_response(claim: ResearchClaim) -> ScriptFactClaimRead:

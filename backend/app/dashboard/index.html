@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Production dashboard · History &amp; Mystery Shorts</title>
+  <link rel="stylesheet" href="/dashboard/assets/dashboard.css">
+  <script src="/dashboard/assets/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <span class="brand">History &amp; Mystery Shorts</span>
+      <p class="connection" id="connection" data-state="loading" role="status">Connecting</p>
+    </div>
+  </header>
+
+  <main>
+    <div class="title-row">
+      <h1>Production dashboard</h1>
+      <button type="button" id="refresh" class="refresh">Refresh</button>
+    </div>
+    <p class="notice" id="request-error" role="status" hidden></p>
+
+    <section class="overview" aria-label="Schedule and queue">
+      <article class="countdown-card">
+        <h2>Next scheduled run</h2>
+        <p id="countdown" class="countdown" role="timer">--:--:--</p>
+        <p id="schedule-detail" class="schedule-detail">Loading the schedule</p>
+        <p class="upload-note" id="upload-note" hidden></p>
+      </article>
+      <dl class="metrics">
+        <div><dt>In queue</dt><dd id="queued-count">—</dd></div>
+        <div><dt>Jobs completed</dt><dd id="ready-count">—</dd></div>
+        <div><dt>Needs attention</dt><dd id="attention-count">—</dd></div>
+      </dl>
+    </section>
+
+    <section class="panel failure-panel" aria-labelledby="failures-title">
+      <div class="panel-heading">
+        <h2 id="failures-title">Failure handling</h2>
+      </div>
+      <p id="failures-empty" class="empty">Checking for failures…</p>
+      <p id="retry-status" class="retry-status" role="status" hidden></p>
+      <ul id="failures" class="failures"></ul>
+    </section>
+
+    <div class="workspace">
+      <nav class="panel topics-panel" aria-labelledby="topics-title">
+        <div class="panel-heading">
+          <h2 id="topics-title">Topics</h2>
+          <span id="topic-count" class="topic-count" aria-hidden="true"></span>
+        </div>
+        <ul id="topics" class="topics"></ul>
+        <p id="topics-empty" class="empty">Loading topics…</p>
+      </nav>
+
+      <section class="panel progress-panel" aria-labelledby="progress-title">
+        <div class="progress-heading">
+          <div>
+            <h2 id="progress-title">Stage progress</h2>
+            <p id="topic-name" class="topic-name" hidden></p>
+          </div>
+          <p id="stage-total" class="stage-total" hidden></p>
+        </div>
+        <progress id="progress-bar" max="7" value="0" aria-label="Completed stages" hidden></progress>
+        <p class="notice" id="workflow-error" hidden></p>
+        <p class="empty" id="stages-empty">Select a topic to see its progress.</p>
+        <ol id="stages" class="stages"></ol>
+      </section>
+    </div>
+  </main>
+
+  <template id="topic-template">
+    <li>
+      <button type="button" class="topic">
+        <span class="topic-title"></span>
+        <span class="topic-meta"></span>
+      </button>
+    </li>
+  </template>
+  <template id="stage-template">
+    <li class="stage">
+      <span class="stage-marker" aria-hidden="true"></span>
+      <div class="stage-content">
+        <h3></h3>
+        <p></p>
+        <a class="stage-link" hidden></a>
+      </div>
+      <span class="badge"></span>
+    </li>
+  </template>
+  <template id="failure-template">
+    <li class="failure">
+      <div>
+        <h3></h3>
+        <p class="failure-meta"></p>
+        <p class="failure-detail"></p>
+      </div>
+      <button type="button" class="refresh retry" hidden>Queue retry</button>
+    </li>
+  </template>
+</body>
+</html>

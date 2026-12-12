@@ -6,6 +6,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+!.env.ec2.example
 credentials/
 storage/
 *.log

@@ -1,2 +1,8 @@
 **
 !Dockerfile.piper
+!Dockerfile
+!requirements.txt
+!alembic.ini
+!backend/
+!backend/**
+**/__pycache__/

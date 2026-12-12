@@ -1,3 +1,4 @@
+from datetime import time
 from pathlib import Path
 
 from pydantic import SecretStr
@@ -20,6 +21,13 @@ class Settings(BaseSettings):
     piper_model_path: Path | None = None
     piper_model_card_path: Path | None = None
     piper_sentence_silence: float = 0.2
+    daily_run_time: time = time(9)
+    daily_timezone: str = "Asia/Colombo"
+    daily_create_topics: bool = False
+    daily_youtube_channel_id: str | None = None
+    daily_youtube_credentials_file: Path | None = None
+    daily_youtube_made_for_kids: bool | None = None
+    daily_youtube_public: bool = False
 
     model_config = SettingsConfigDict(
         env_file=".env",
